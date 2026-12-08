@@ -83,15 +83,15 @@ defmodule Chicomecoatl.Leveling do
     end
   end
 
-  # ecdysis's rows over the Book's calc rows, by id: only those ecdysis
-  # made or judged (see the moduledoc). Rows of ecdysis with no calc row
-  # are reported, not added.
-  defp join_ecdysis(table, nil), do: {table, %{}}
-
   defp evaluated_as(%{"died" => _}), do: "died"
   defp evaluated_as(%{"skipped" => _}), do: "skipped"
   defp evaluated_as(%{"not_evaluated" => _}), do: "not_evaluated"
   defp evaluated_as(%{"state" => state}), do: state
+
+  # ecdysis's rows over the Book's calc rows, by id: only those ecdysis
+  # made or judged (see the moduledoc). Rows of ecdysis with no calc row
+  # are reported, not added.
+  defp join_ecdysis(table, nil), do: {table, %{}}
 
   defp join_ecdysis(table, lines) do
     by_id = for %{"type" => "call", "id" => id} = l <- lines, l["source"] == "ecdysis" or Map.has_key?(l, "died"), into: %{}, do: {id, l}

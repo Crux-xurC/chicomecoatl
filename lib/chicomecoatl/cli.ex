@@ -3,12 +3,12 @@ defmodule Chicomecoatl.CLI do
   The `come` command.
 
       come leveling --book <book.jsonl> [--crevice <crevice.jsonl>] [--ecdysis <ecdysis.jsonl>] --out <field dir>
-      come seeding --manuscript <manuscript.jsonl> --out <field dir>
+      come seeding --manuscript <manuscript.jsonl> [--derivative <lowered.jsonl>] [--lowered <lowered field dir>] [--lowered-manuscript <manuscript.jsonl>] [--max-layer source|llvm_ir] --out <field dir>
   """
 
   alias Chicomecoatl.{Leveling, Seeding}
 
-  @usage "usage: come leveling --book <book.jsonl> [--crevice <crevice.jsonl>] [--ecdysis <ecdysis.jsonl>] --out <field dir>\n       come seeding --manuscript <manuscript.jsonl> --out <field dir>"
+  @usage "usage: come leveling --book <book.jsonl> [--crevice <crevice.jsonl>] [--ecdysis <ecdysis.jsonl>] --out <field dir>\n       come seeding --manuscript <manuscript.jsonl> [--derivative <lowered.jsonl>] [--lowered <lowered field dir>] [--lowered-manuscript <manuscript.jsonl>] [--max-layer source|llvm_ir] --out <field dir>"
 
   def main(argv) do
     case run(argv) do
@@ -38,10 +38,12 @@ defmodule Chicomecoatl.CLI do
   end
 
   def run(["seeding" | rest]) do
-    case OptionParser.parse(rest, strict: [manuscript: :string, out: :string]) do
+    case OptionParser.parse(rest, strict: [manuscript: :string, derivative: :string, lowered: :string, lowered_manuscript: :string, max_layer: :string, out: :string]) do
       {opts, [], []} ->
         with {:ok, ms} <- fetch(opts, :manuscript, "seeding"), {:ok, out} <- fetch(opts, :out, "seeding") do
-          case Seeding.run(ms, out) do
+          sources = %{manuscript: ms, derivative: opts[:derivative], lowered: opts[:lowered], lowered_manuscript: opts[:lowered_manuscript], max_layer: opts[:max_layer]}
+
+          case Seeding.run(sources, out) do
             {:ok, summary} -> {:ok, summary}
             {:error, reason} -> {:error, "seeding: " <> inspect(reason)}
           end
