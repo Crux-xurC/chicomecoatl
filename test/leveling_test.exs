@@ -59,6 +59,7 @@ defmodule Chicomecoatl.LevelingTest do
     assert clamp["module"] == "Calc"
     assert clamp["extent"]["start"]["offset"] == 80 and clamp["extent"]["end"]["offset"] == 153
     assert clamp["inferred_type"] == "'a -> 'a -> 'a -> 'a"
+    assert clamp["compiled_module"] == "Sample__Calc"
     assert Enum.map(clamp["names"], & &1["name"]) == ["Stdlib.<", "Stdlib.>"]
     assert clamp["status"] == "live" and clamp["harvest_status"] == "leveled"
   end

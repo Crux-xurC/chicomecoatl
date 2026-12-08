@@ -3,11 +3,12 @@ defmodule Chicomecoatl.CLI do
   The `come` command.
 
       come leveling --book <book.jsonl> [--crevice <crevice.jsonl>] --out <field dir>
+      come seeding --manuscript <manuscript.jsonl> --out <field dir>
   """
 
-  alias Chicomecoatl.Leveling
+  alias Chicomecoatl.{Leveling, Seeding}
 
-  @usage "usage: come leveling --book <book.jsonl> [--crevice <crevice.jsonl>] --out <field dir>"
+  @usage "usage: come leveling --book <book.jsonl> [--crevice <crevice.jsonl>] --out <field dir>\n       come seeding --manuscript <manuscript.jsonl> --out <field dir>"
 
   def main(argv) do
     case run(argv) do
@@ -24,7 +25,7 @@ defmodule Chicomecoatl.CLI do
   def run(["leveling" | rest]) do
     case OptionParser.parse(rest, strict: [book: :string, crevice: :string, out: :string]) do
       {opts, [], []} ->
-        with {:ok, book} <- fetch(opts, :book), {:ok, out} <- fetch(opts, :out) do
+        with {:ok, book} <- fetch(opts, :book, "leveling"), {:ok, out} <- fetch(opts, :out, "leveling") do
           case Leveling.run(%{book: book, crevice: opts[:crevice]}, out) do
             {:ok, summary} -> {:ok, summary}
             {:error, reason} -> {:error, "leveling: " <> inspect(reason)}
@@ -36,12 +37,27 @@ defmodule Chicomecoatl.CLI do
     end
   end
 
+  def run(["seeding" | rest]) do
+    case OptionParser.parse(rest, strict: [manuscript: :string, out: :string]) do
+      {opts, [], []} ->
+        with {:ok, ms} <- fetch(opts, :manuscript, "seeding"), {:ok, out} <- fetch(opts, :out, "seeding") do
+          case Seeding.run(ms, out) do
+            {:ok, summary} -> {:ok, summary}
+            {:error, reason} -> {:error, "seeding: " <> inspect(reason)}
+          end
+        end
+
+      _ ->
+        {:error, @usage}
+    end
+  end
+
   def run(_), do: {:error, @usage}
 
-  defp fetch(opts, key) do
+  defp fetch(opts, key, stage) do
     case Keyword.fetch(opts, key) do
       {:ok, v} -> {:ok, v}
-      :error -> {:error, "leveling: --#{key} is required"}
+      :error -> {:error, "#{stage}: --#{key} is required"}
     end
   end
 end

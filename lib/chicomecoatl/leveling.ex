@@ -16,7 +16,8 @@ defmodule Chicomecoatl.Leveling do
     by its source file and name. It is joined to a node by the node's sheet
     `path` and `name` -- not by the module's name, which differs (the Book
     says `Calc`, the compiler `Sample__Calc` for a dune library). A joined
-    node gets `extent`, `names` and `inferred_type`.
+    node gets `extent`, `names`, `inferred_type` and `compiled_module`
+    (the module's name as compiled, which manuscript calls the function by).
 
   Until a lower layer's table exists (derivative, ecdysis), that is all.
   """
@@ -83,7 +84,8 @@ defmodule Chicomecoatl.Leveling do
                 Map.merge(node, %{
                   "extent" => f["extent"],
                   "names" => f["names"],
-                  "inferred_type" => f["type"]
+                  "inferred_type" => f["type"],
+                  "compiled_module" => f["module"]
                 })
 
               {[node | acc], MapSet.put(used, key), missing}
