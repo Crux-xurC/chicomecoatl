@@ -87,7 +87,7 @@ defmodule Chicomecoatl.LevelingTest do
   end
 
   @tag :tmp_dir
-  test "ecdysis's rows replace the calc rows it evaluated or whose death it judged", %{tmp_dir: dir} do
+  test "ecdysis's rows go beside the calc rows it evaluated or whose death it judged; the Book's columns are kept", %{tmp_dir: dir} do
     {:ok, summary} = Leveling.run(%{book: @dying_book, ecdysis: @dying_ecdysis}, dir)
     assert summary["ecdysis"] == %{"evaluated" => 3, "died" => 2, "rows_without_call" => []}
 
@@ -100,22 +100,19 @@ defmodule Chicomecoatl.LevelingTest do
       original = Enum.find(book, &(&1["id"] == e["id"]))
 
       cond do
-        e["source"] == "ecdysis" ->
-          assert row["evaluated_by"] == "ecdysis"
-          assert row["state"] == e["state"] and row["result"] == e["result"] and row["session"] == e["session"]
-
-        Map.has_key?(e, "died") ->
-          # Xipe Totec said session_hung; ecdysis read the record: the REPL died by itself
-          assert original["error"] == "session_hung"
-          assert row["evaluated_by"] == "xipe_totec"
-          assert row["died"] == e["died"] and row["error"] == e["error"]
+        e["source"] == "ecdysis" or Map.has_key?(e, "died") ->
+          assert Map.drop(row, ~w(ecdysis evaluated_by evaluated_as)) == original
+          assert row["ecdysis"] == Map.drop(e, ~w(type id source))
+          assert row["evaluated_by"] == if(e["source"] == "ecdysis", do: "ecdysis", else: "xipe_totec")
 
         true ->
           assert row == original
       end
     end
 
-    assert Enum.count(table, &Map.has_key?(&1, "died")) == 2
+    # Xipe Totec said session_hung for the first death; ecdysis read the record: the REPL died by itself
+    as = for r <- table, r["evaluated_as"], do: {r["evaluated_by"], r["evaluated_as"]}
+    assert Enum.sort(as) == Enum.sort([{"xipe_totec", "died"}, {"ecdysis", "ok"}, {"ecdysis", "died"}, {"ecdysis", "ok"}])
   end
 
   @tag :tmp_dir
