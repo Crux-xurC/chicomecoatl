@@ -1,0 +1,4 @@
+; The POC's target (Chicomecoatl A0c): small pure functions, no recursion,
+; only Stdlib (compare, max, integer arithmetic, lists, options).
+(library
+ (name sample))

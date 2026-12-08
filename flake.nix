@@ -1,0 +1,45 @@
+{
+  description = "Chicomecoatl — Lean verification over Xipe Totec's tables (crevice, manuscript, come)";
+
+  inputs = {
+    # The same nixpkgs revision as xipe_totec's and tezcatl's flake.nix: the
+    # tables come from xipe_totec, and the target project is evaluated there,
+    # so one pin keeps the same OCaml (a .cmt is read only by the OCaml that
+    # wrote it) and the same Elixir/OTP.
+    nixpkgs.url = "github:NixOS/nixpkgs/6201e203d09599479a3b3450ed24fa81537ebc4e";
+  };
+
+  outputs = { self, nixpkgs }:
+    let
+      system = "x86_64-linux";
+      pkgs = import nixpkgs { inherit system; };
+      beamPackages = pkgs.beam.packages.erlang_27;
+      ocamlPackages = pkgs.ocamlPackages;
+    in
+    {
+      devShells.${system}.default = pkgs.mkShell {
+        buildInputs = [
+          # come (the control tower): leveling, seeding, ridging, harvest
+          beamPackages.elixir
+          beamPackages.erlang
+        ] ++ (with ocamlPackages; [
+          # crevice, manuscript, tending (compiler-libs ships with ocaml)
+          ocaml
+          dune_3
+          findlib
+          ocaml-lsp
+          ocamlformat
+          yojson
+          bisect_ppx
+          ppxlib   # bisect_ppx needs it at build time and does not bring it
+        ]);
+
+        shellHook = ''
+          export ELIXIR_ERL_OPTIONS="+fnu"
+          # `come` is an escript built at the repository's root (mix escript.build)
+          export PATH="$PWD:$PATH"
+          echo "Chicomecoatl dev shell" >&2
+        '';
+      };
+    };
+}
