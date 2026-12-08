@@ -2,13 +2,13 @@ defmodule Chicomecoatl.CLI do
   @moduledoc """
   The `come` command.
 
-      come leveling --book <book.jsonl> [--crevice <crevice.jsonl>] --out <field dir>
+      come leveling --book <book.jsonl> [--crevice <crevice.jsonl>] [--ecdysis <ecdysis.jsonl>] --out <field dir>
       come seeding --manuscript <manuscript.jsonl> --out <field dir>
   """
 
   alias Chicomecoatl.{Leveling, Seeding}
 
-  @usage "usage: come leveling --book <book.jsonl> [--crevice <crevice.jsonl>] --out <field dir>\n       come seeding --manuscript <manuscript.jsonl> --out <field dir>"
+  @usage "usage: come leveling --book <book.jsonl> [--crevice <crevice.jsonl>] [--ecdysis <ecdysis.jsonl>] --out <field dir>\n       come seeding --manuscript <manuscript.jsonl> --out <field dir>"
 
   def main(argv) do
     case run(argv) do
@@ -23,10 +23,10 @@ defmodule Chicomecoatl.CLI do
 
   @doc false
   def run(["leveling" | rest]) do
-    case OptionParser.parse(rest, strict: [book: :string, crevice: :string, out: :string]) do
+    case OptionParser.parse(rest, strict: [book: :string, crevice: :string, ecdysis: :string, out: :string]) do
       {opts, [], []} ->
         with {:ok, book} <- fetch(opts, :book, "leveling"), {:ok, out} <- fetch(opts, :out, "leveling") do
-          case Leveling.run(%{book: book, crevice: opts[:crevice]}, out) do
+          case Leveling.run(%{book: book, crevice: opts[:crevice], ecdysis: opts[:ecdysis]}, out) do
             {:ok, summary} -> {:ok, summary}
             {:error, reason} -> {:error, "leveling: " <> inspect(reason)}
           end

@@ -5,6 +5,9 @@ defmodule Chicomecoatl.LevelingTest do
 
   @sample Path.expand("../sample.book.jsonl", __DIR__)
   @crevice Path.expand("../sample.crevice.jsonl", __DIR__)
+  # the dying sample (sample_dying/make_record.sh): F# calling C, two rows end the REPL
+  @dying_book Path.expand("../sample_dying.book.jsonl", __DIR__)
+  @dying_ecdysis Path.expand("../sample_dying.ecdysis.jsonl", __DIR__)
 
   @tag :tmp_dir
   test "the table is the Book's current rows, functions marked leveled", %{tmp_dir: dir} do
@@ -82,4 +85,47 @@ defmodule Chicomecoatl.LevelingTest do
     assert summary["crevice"]["nodes_without_extent"] == [sign["id"]]
     assert summary["crevice"]["functions_without_node"] == ["lib/other.ml:ghost"]
   end
+
+  @tag :tmp_dir
+  test "ecdysis's rows replace the calc rows it evaluated or whose death it judged", %{tmp_dir: dir} do
+    {:ok, summary} = Leveling.run(%{book: @dying_book, ecdysis: @dying_ecdysis}, dir)
+    assert summary["ecdysis"] == %{"evaluated" => 3, "died" => 2, "rows_without_call" => []}
+
+    {:ok, table, []} = JSONL.read(Path.join(dir, "table.jsonl"))
+    {:ok, ecdysis, []} = JSONL.read(@dying_ecdysis)
+    {:ok, book, []} = Book.load(@dying_book)
+
+    for e <- ecdysis do
+      row = Enum.find(table, &(&1["id"] == e["id"]))
+      original = Enum.find(book, &(&1["id"] == e["id"]))
+
+      cond do
+        e["source"] == "ecdysis" ->
+          assert row["evaluated_by"] == "ecdysis"
+          assert row["state"] == e["state"] and row["result"] == e["result"] and row["session"] == e["session"]
+
+        Map.has_key?(e, "died") ->
+          # Xipe Totec said session_hung; ecdysis read the record: the REPL died by itself
+          assert original["error"] == "session_hung"
+          assert row["evaluated_by"] == "xipe_totec"
+          assert row["died"] == e["died"] and row["error"] == e["error"]
+
+        true ->
+          assert row == original
+      end
+    end
+
+    assert Enum.count(table, &Map.has_key?(&1, "died")) == 2
+  end
+
+  @tag :tmp_dir
+  test "an ecdysis row with no calc row is reported, not added", %{tmp_dir: dir} do
+    extra = Path.join(dir, "e.jsonl")
+    File.write!(extra, File.read!(@dying_ecdysis) <> ~s({"type":"call","id":"NOPE","source":"ecdysis","state":"ok","result":"1"}\n))
+    {:ok, summary} = Leveling.run(%{book: @dying_book, ecdysis: extra}, dir)
+    assert summary["ecdysis"]["rows_without_call"] == ["NOPE"]
+    {:ok, table, []} = JSONL.read(Path.join(dir, "table.jsonl"))
+    refute Enum.any?(table, &(&1["id"] == "NOPE"))
+  end
+
 end
