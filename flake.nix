@@ -32,7 +32,13 @@
           yojson
           bisect_ppx
           ppxlib   # bisect_ppx needs it at build time and does not bring it
-        ]);
+        ]) ++ [
+          # Lean's toolchain alone (lean, lake; its core library), the version this
+          # nixpkgs pins: the mapping table names the Lean it was checked with
+          # (record R44). Not elan: it fetches toolchains by itself, outside the pin.
+          # Libraries (lake packages) and a resident Lean REPL come at A7.
+          pkgs.lean4
+        ];
 
         shellHook = ''
           export ELIXIR_ERL_OPTIONS="+fnu"
