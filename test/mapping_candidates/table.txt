@@ -1,0 +1,192 @@
+Lean 4.29.0 v4.29.0
+
+List.nth :: opt: l[n]?  3/3
+  == [[10, 20, 30], 1]  ocaml=20  lean=20
+  == [[10, 20, 30], 5]  ocaml=ERR  lean=ERR
+  == [[10, 20, 30], -1]  ocaml=ERR  lean=ERR
+
+List.nth :: getD 0  1/3
+  == [[10, 20, 30], 1]  ocaml=20  lean=20
+  != [[10, 20, 30], 5]  ocaml=ERR  lean=0
+  != [[10, 20, 30], -1]  ocaml=ERR  lean=10
+
+List.nth :: l[n]!  1/3
+  == [[10, 20, 30], 1]  ocaml=20  lean=20
+  != [[10, 20, 30], 5]  ocaml=ERR  lean=0
+  != [[10, 20, 30], -1]  ocaml=ERR  lean=10
+
+List.hd :: head?  2/2
+  == [[]]  ocaml=ERR  lean=ERR
+  == [[1, 2]]  ocaml=1  lean=1
+
+List.hd :: head!  1/2
+  != [[]]  ocaml=ERR  lean=0
+  == [[1, 2]]  ocaml=1  lean=1
+
+List.assoc :: lookup  2/2
+  == [2]  ocaml=b  lean=b
+  == [9]  ocaml=ERR  lean=ERR
+
+( / ) :: Int /  2/5
+  == [7, 2]  ocaml=3  lean=3
+  != [-7, 2]  ocaml=-3  lean=-4
+  == [7, -2]  ocaml=-3  lean=-3
+  != [-7, -2]  ocaml=3  lean=4
+  != [1, 0]  ocaml=ERR  lean=0
+
+( / ) :: Int.tdiv  4/5
+  == [7, 2]  ocaml=3  lean=3
+  == [-7, 2]  ocaml=-3  lean=-3
+  == [7, -2]  ocaml=-3  lean=-3
+  == [-7, -2]  ocaml=3  lean=3
+  != [1, 0]  ocaml=ERR  lean=0
+
+( / ) :: tdiv, b=0 ERR  5/5
+  == [7, 2]  ocaml=3  lean=3
+  == [-7, 2]  ocaml=-3  lean=-3
+  == [7, -2]  ocaml=-3  lean=-3
+  == [-7, -2]  ocaml=3  lean=3
+  == [1, 0]  ocaml=ERR  lean=ERR
+
+( mod ) :: Int %  2/5
+  == [7, 2]  ocaml=1  lean=1
+  != [-7, 2]  ocaml=-1  lean=1
+  == [7, -2]  ocaml=1  lean=1
+  != [-7, -2]  ocaml=-1  lean=1
+  != [1, 0]  ocaml=ERR  lean=1
+
+( mod ) :: Int.tmod  4/5
+  == [7, 2]  ocaml=1  lean=1
+  == [-7, 2]  ocaml=-1  lean=-1
+  == [7, -2]  ocaml=1  lean=1
+  == [-7, -2]  ocaml=-1  lean=-1
+  != [1, 0]  ocaml=ERR  lean=1
+
+( mod ) :: tmod, b=0 ERR  5/5
+  == [7, 2]  ocaml=1  lean=1
+  == [-7, 2]  ocaml=-1  lean=-1
+  == [7, -2]  ocaml=1  lean=1
+  == [-7, -2]  ocaml=-1  lean=-1
+  == [1, 0]  ocaml=ERR  lean=ERR
+
+( + ) :: Int  1/3
+  == [1, 2]  ocaml=3  lean=3
+  != [4611686018427387903, 1]  ocaml=-4611686018427387904  lean=4611686018427387904
+  != [-4611686018427387904, -1]  ocaml=4611686018427387903  lean=-4611686018427387905
+
+( + ) :: BitVec 63  3/3
+  == [1, 2]  ocaml=3  lean=3
+  == [4611686018427387903, 1]  ocaml=-4611686018427387904  lean=-4611686018427387904
+  == [-4611686018427387904, -1]  ocaml=4611686018427387903  lean=4611686018427387903
+
+( + ) :: Int64  1/3
+  == [1, 2]  ocaml=3  lean=3
+  != [4611686018427387903, 1]  ocaml=-4611686018427387904  lean=4611686018427387904
+  != [-4611686018427387904, -1]  ocaml=4611686018427387903  lean=-4611686018427387905
+
+( * ) :: Int  1/2
+  == [6, 7]  ocaml=42  lean=42
+  != [3037000500, 3037000500]  ocaml=145474192  lean=9223372037000250000
+
+( * ) :: BitVec 63  2/2
+  == [6, 7]  ocaml=42  lean=42
+  == [3037000500, 3037000500]  ocaml=145474192  lean=145474192
+
+( * ) :: Int64  1/2
+  == [6, 7]  ocaml=42  lean=42
+  != [3037000500, 3037000500]  ocaml=145474192  lean=-9223372036709301616
+
+abs :: Int.natAbs  1/2
+  == [-5]  ocaml=5  lean=5
+  != [-4611686018427387904]  ocaml=-4611686018427387904  lean=4611686018427387904
+
+abs :: BitVec 63 abs  2/2
+  == [-5]  ocaml=5  lean=5
+  == [-4611686018427387904]  ocaml=-4611686018427387904  lean=-4611686018427387904
+
+lsl / asr :: Int <<< >>>  1/2
+  != [1, 62]  ocaml=-4611686018427387904 0  lean=4611686018427387904 0
+  == [-7, 1]  ocaml=-14 -4  lean=-14 -4
+
+lsl / asr :: BitVec 63  2/2
+  == [1, 62]  ocaml=-4611686018427387904 0  lean=-4611686018427387904 0
+  == [-7, 1]  ocaml=-14 -4  lean=-14 -4
+
+compare (int) :: Ord  3/3
+  == [1, 2]  ocaml=-1  lean=-1
+  == [2, 2]  ocaml=0  lean=0
+  == [3, 2]  ocaml=1  lean=1
+
+compare (list) :: Ord (List)  3/3
+  == [[1, 2], [1, 3]]  ocaml=-1  lean=-1
+  == [[1, 2], [1]]  ocaml=1  lean=1
+  == [[], [0]]  ocaml=-1  lean=-1
+
+compare (float) :: < then ==  1/3
+  != ["nan", "nan"]  ocaml=0  lean=1
+  != ["nan", 1.0]  ocaml=-1  lean=1
+  == [1.0, 2.0]  ocaml=-1  lean=-1
+
+compare (float) :: nan first  3/3
+  == ["nan", "nan"]  ocaml=0  lean=0
+  == ["nan", 1.0]  ocaml=-1  lean=-1
+  == [1.0, 2.0]  ocaml=-1  lean=-1
+
+( = ) (float) :: ==  2/2
+  == ["nan", "nan"]  ocaml=false  lean=false
+  == [0.0, -0.0]  ocaml=true  lean=true
+
+( +. ) bits :: Float +  2/2
+  == [0.1, 0.2]  ocaml=4599075939470750516  lean=4599075939470750516
+  == [1e+308, 1e+308]  ocaml=9218868437227405312  lean=9218868437227405312
+
+string_of_float :: toString  0/2
+  != [0.1]  ocaml=0.1  lean=0.100000
+  != [2.0]  ocaml=2.  lean=2.000000
+
+int_of_float :: Float.toInt64  3/3
+  == [2.7]  ocaml=2  lean=2
+  == [-2.7]  ocaml=-2  lean=-2
+  == ["nan"]  ocaml=0  lean=0
+
+String.length :: length  1/2
+  == ["abc"]  ocaml=3  lean=3
+  != ["aあ"]  ocaml=4  lean=2
+
+String.length :: utf8ByteSize  2/2
+  == ["abc"]  ocaml=3  lean=3
+  == ["aあ"]  ocaml=4  lean=4
+
+String.sub :: drop/take  1/4
+  == ["abcdef", 1, 2]  ocaml=bc  lean=bc
+  != ["aあい", 1, 3]  ocaml=あ  lean=あい
+  != ["abc", 2, 5]  ocaml=ERR  lean=c
+  != ["aあい", 1, 2]  ocaml=\xe3\x81  lean=あい
+
+String.sub :: bytes  3/4
+  == ["abcdef", 1, 2]  ocaml=bc  lean=bc
+  == ["aあい", 1, 3]  ocaml=あ  lean=あ
+  == ["abc", 2, 5]  ocaml=ERR  lean=ERR
+  != ["aあい", 1, 2]  ocaml=\xe3\x81  lean=NOT-UTF8
+
+Char.chr :: Char.ofNat  1/3
+  == [97]  ocaml=a  lean=a
+  != [300]  ocaml=ERR  lean=Ĭ
+  != [200]  ocaml=\xc8  lean=È
+
+Char.chr :: < 256 else ERR  2/3
+  == [97]  ocaml=a  lean=a
+  == [300]  ocaml=ERR  lean=ERR
+  != [200]  ocaml=\xc8  lean=È
+
+List.fold_left :: foldl  1/1
+  == [[1, 2, 3]]  ocaml=-6  lean=-6
+
+List.fold_right :: foldr  1/1
+  == [[1, 2, 3]]  ocaml=2  lean=2
+
+List.stable_sort :: mergeSort  1/1
+  == [0]  ocaml=b,d,a,c  lean=b,d,a,c
+
+array aliasing :: Array.set!  0/1
+  != [0]  ocaml=9  lean=1
