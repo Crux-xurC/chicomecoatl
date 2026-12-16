@@ -27,9 +27,13 @@ val latest_view : string -> string
     names of the columns made from the Book (its own) are kept in the table
     [__book_columns] with the table's name.  Existing tables are not
     replaced.  Values are bound as parameters, never written into the SQL
-    text. *)
+    text.  With [~provenance:(workflow, count)] (the executor importing a
+    tool's output) every line gets the fields [workflow] (the tool's name,
+    e.g. ["stub crevice"]) and [count] (which run of it, from 1); a line that
+    has either already is an error. *)
 val create :
-  db:string -> table:string -> book:string -> key:string list -> mode:mode -> (unit, error) result
+  ?provenance:string * int ->
+  db:string -> table:string -> book:string -> key:string list -> mode:mode -> unit -> (unit, error) result
 
 (** [add_column ~db ~table ~name ~sql_type] adds one column to [table].
     [sql_type] is a SQLite type name such as ["TEXT"] or ["INTEGER"].

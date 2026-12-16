@@ -333,7 +333,27 @@ let record_table (module Db : Caqti_blocking.CONNECTION) ~table ~key ~mode =
              bound_string (Yojson.Safe.to_string (`List (List.map (fun name -> `String name) key)));
              bound_string (mode_name mode) ])
 
-let create ~db ~table ~book ~key ~mode =
+(* The provenance fields the executor adds to every line of a tool's output:
+   the tool's name and which run of it.  A line that has either already is
+   refused: the tool (or a stub, which writes only [comment]) never writes
+   them, so one there would be overwritten or stand for another run. *)
+let with_provenance ~provenance rows =
+  match provenance with
+  | None -> rows
+  | Some (workflow, count) ->
+      if String.trim workflow = "" then invalid_arg "the provenance's workflow must not be empty";
+      if count < 1 then invalid_arg "the provenance's count starts at 1";
+      List.map
+        (fun (line, fields) ->
+          List.iter
+            (fun name ->
+              if List.mem_assoc name fields then
+                invalid_arg (Printf.sprintf "JSONL line %d already has %s, which the executor adds" line name))
+            [ "workflow"; "count" ];
+          line, fields @ [ ("workflow", `String workflow); ("count", `Int count) ])
+        rows
+
+let create ?provenance ~db ~table ~book ~key ~mode () =
   match read_jsonl book with
   | Error error -> Error error
   | Ok rows ->
@@ -341,6 +361,7 @@ let create ~db ~table ~book ~key ~mode =
           check_table table;
           check_key key;
           let rows = List.map (fun (line, fields) -> line, deduplicate_fields fields) rows in
+          let rows = with_provenance ~provenance rows in
           let names = field_names rows in
           List.iter ensure_user_column names;
           (* every line has the key; a rewritten file has each key once *)

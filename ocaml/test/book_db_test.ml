@@ -25,7 +25,7 @@ let () =
   write book
     "{\"id\":\"a\",\"round\":1}\n{\"id\":\"b\",\"round\":2,\"note\":\"it's; DROP TABLE book; --\",\"args\":[1,{\"k\":true}],\"ok\":false,\"x\":1.5,\"gone\":null}\n{\"id\":\"a\",\"round\":3}\n";
   write values "{\"id\":\"a\",\"value\":\"done\"}\n{\"id\":\"zz\",\"value\":\"lost\"}\n{\"id\":\"b\",\"value\":\"half\"}\n";
-  unwrap (Book_db.create ~db ~table:"book" ~book ~key:["id"] ~mode:Book_db.Append);
+  unwrap (Book_db.create ~db ~table:"book" ~book ~key:["id"] ~mode:Book_db.Append ());
   check
     (unwrap (Book_db.columns ~db ~table:"book") = ["id"; "round"; "note"; "args"; "ok"; "x"; "gone"])
     "initial columns";
@@ -85,7 +85,7 @@ let () =
   let truncated = Filename.concat directory "a " in
   remove odd_db;
   remove truncated;
-  unwrap (Book_db.create ~db:odd_db ~table:"book" ~book ~key:["id"] ~mode:Book_db.Append);
+  unwrap (Book_db.create ~db:odd_db ~table:"book" ~book ~key:["id"] ~mode:Book_db.Append ());
   check (Sys.file_exists odd_db) "a database at a path with '#' is where it was asked";
   check (not (Sys.file_exists truncated)) "nothing written at the path cut at '#'";
   check (unwrap (Book_db.columns ~db:odd_db ~table:"book") = ["id"; "round"; "note"; "args"; "ok"; "x"; "gone"]) "columns read back from the odd path";
@@ -94,7 +94,7 @@ let () =
   let functions = Filename.concat directory "functions.jsonl" in
   write functions
     "{\"source\":\"a.ml\",\"name\":\"f\",\"line\":1}\n{\"source\":\"b.ml\",\"name\":\"f\",\"line\":9}\n{\"source\":\"a.ml\",\"name\":\"g\",\"line\":5}\n";
-  unwrap (Book_db.create ~db ~table:"crevice" ~book:functions ~key:["source"; "name"] ~mode:Book_db.Rewrite);
+  unwrap (Book_db.create ~db ~table:"crevice" ~book:functions ~key:["source"; "name"] ~mode:Book_db.Rewrite ());
   check (unwrap (Book_db.columns ~db ~table:"crevice") = ["source"; "name"; "line"]) "second table: columns";
   check
     (List.mem "status" (unwrap (Book_db.columns ~db ~table:"book")))
@@ -117,10 +117,10 @@ let () =
    | Ok _ -> fail "put wrote over the second table's Book column"
    | Error _ -> ());
   (* names refused *)
-  (match Book_db.create ~db ~table:"__book_columns" ~book:functions ~key:["name"] ~mode:Book_db.Rewrite with
+  (match Book_db.create ~db ~table:"__book_columns" ~book:functions ~key:["name"] ~mode:Book_db.Rewrite () with
    | Ok () -> fail "a reserved table name was accepted"
    | Error _ -> ());
-  (match Book_db.create ~db ~table:"crevice" ~book:functions ~key:["source"; "name"] ~mode:Book_db.Rewrite with
+  (match Book_db.create ~db ~table:"crevice" ~book:functions ~key:["source"; "name"] ~mode:Book_db.Rewrite () with
    | Ok () -> fail "an existing table was replaced"
    | Error _ -> ());
   (match Book_db.put ~db ~table:"crevice" ~key:[] ~column:"end_line" ~values with
@@ -142,7 +142,7 @@ let () =
   let tombstones = Filename.concat directory "tombstones.jsonl" in
   write tombstones
     "{\"id\":\"p\",\"v\":1}\n{\"id\":\"q\",\"v\":1}\n{\"id\":\"p\",\"v\":2}\n{\"id\":\"q\",\"deleted\":true}\n";
-  unwrap (Book_db.create ~db ~table:"marks" ~book:tombstones ~key:["id"] ~mode:Book_db.Append);
+  unwrap (Book_db.create ~db ~table:"marks" ~book:tombstones ~key:["id"] ~mode:Book_db.Append ());
   unwrap (Book_db.add_column ~db ~table:"marks" ~name:"seen" ~sql_type:"INTEGER");
   write values "{\"id\":\"p\",\"value\":1}\n{\"id\":\"q\",\"value\":1}\n";
   let report = unwrap (Book_db.put ~db ~table:"marks" ~key:["id"] ~column:"seen" ~values) in
@@ -150,14 +150,14 @@ let () =
   check (report.Book_db.unmatched = [ (2, ["q"]) ]) "tombstone: the deleted id is unmatched";
   (* the key on every line; once each in a rewritten file *)
   write tombstones "{\"id\":\"p\"}\n{\"v\":1}\n";
-  (match Book_db.create ~db ~table:"nokey" ~book:tombstones ~key:["id"] ~mode:Book_db.Append with
+  (match Book_db.create ~db ~table:"nokey" ~book:tombstones ~key:["id"] ~mode:Book_db.Append () with
    | Ok () -> fail "a line without the key was accepted"
    | Error message -> check (message = "JSONL line 2: missing key column id") ("line without key: " ^ message));
   write tombstones "{\"id\":\"p\"}\n{\"id\":\"p\"}\n";
-  (match Book_db.create ~db ~table:"twice" ~book:tombstones ~key:["id"] ~mode:Book_db.Rewrite with
+  (match Book_db.create ~db ~table:"twice" ~book:tombstones ~key:["id"] ~mode:Book_db.Rewrite () with
    | Ok () -> fail "a repeated key in a rewritten file was accepted"
    | Error _ -> ());
-  unwrap (Book_db.create ~db ~table:"twice" ~book:tombstones ~key:["id"] ~mode:Book_db.Append);
+  unwrap (Book_db.create ~db ~table:"twice" ~book:tombstones ~key:["id"] ~mode:Book_db.Append ());
   check (Book_db.latest_view "twice" = "__latest__twice") "the view's name";
   (* row_at and last_provenance_line: a row's number is its line in the file
      (blank lines counted); the last line is a tombstone that carries the
@@ -167,7 +167,7 @@ let () =
      ^ "{\"id\":\"q\",\"v\":1,\"workflow\":\"stub crevice\",\"count\":1}\n"
      ^ "{\"id\":\"r\",\"v\":1}\n"
      ^ "{\"id\":\"q\",\"deleted\":true,\"workflow\":\"stub crevice\",\"count\":2}\n");
-  unwrap (Book_db.create ~db ~table:"progress" ~book:tombstones ~key:["id"] ~mode:Book_db.Append);
+  unwrap (Book_db.create ~db ~table:"progress" ~book:tombstones ~key:["id"] ~mode:Book_db.Append ());
   (match unwrap (Book_db.last_row ~db ~table:"progress") with
    | Some row -> check (List.assoc_opt "deleted" row = Some (`Bool true)) "last_row: the tombstone, as before"
    | None -> fail "last_row: missing");
@@ -190,8 +190,23 @@ let () =
    | Ok _ -> fail "last_provenance_line on a table without workflow"
    | Error message -> check (message = "no column workflow in the table marks") ("no provenance: " ^ message));
   write tombstones "{\"id\":\"p\",\"workflow\":null,\"count\":null}\n";
-  unwrap (Book_db.create ~db ~table:"unrecorded" ~book:tombstones ~key:["id"] ~mode:Book_db.Append);
+  unwrap (Book_db.create ~db ~table:"unrecorded" ~book:tombstones ~key:["id"] ~mode:Book_db.Append ());
   check (unwrap (Book_db.last_provenance_line ~db ~table:"unrecorded") = None) "last_provenance_line: none set";
+  (* provenance added at create: every line gets workflow and count *)
+  write tombstones "{\"id\":\"p\"}\n{\"id\":\"q\",\"comment\":\"stub\"}\n";
+  unwrap (Book_db.create ~provenance:("stub crevice", 2) ~db ~table:"stamped" ~book:tombstones ~key:["id"] ~mode:Book_db.Append ());
+  check (unwrap (Book_db.last_provenance_line ~db ~table:"stamped") = Some 2) "provenance: every line stamped";
+  (match unwrap (Book_db.row_at ~db ~table:"stamped" ~line:1) with
+   | Some row ->
+       check (List.assoc "workflow" row = `String "stub crevice" && List.assoc "count" row = `Int 2) "provenance: the values"
+   | None -> fail "provenance: line 1 missing");
+  write tombstones "{\"id\":\"p\",\"count\":1}\n";
+  (match Book_db.create ~provenance:("stub crevice", 1) ~db ~table:"stamped2" ~book:tombstones ~key:["id"] ~mode:Book_db.Append () with
+   | Ok () -> fail "a line with its own count was stamped over"
+   | Error message -> check (message = "JSONL line 1 already has count, which the executor adds") ("provenance clash: " ^ message));
+  (match Book_db.create ~provenance:("stub crevice", 0) ~db ~table:"stamped3" ~book:tombstones ~key:["id"] ~mode:Book_db.Append () with
+   | Ok () -> fail "count 0 was accepted"
+   | Error _ -> ());
   (match Book_db.last_provenance_line ~db ~table:"nothing" with
    | Ok _ -> fail "last_provenance_line on a missing table"
    | Error _ -> ())

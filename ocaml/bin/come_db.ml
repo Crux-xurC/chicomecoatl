@@ -4,7 +4,7 @@
 
 let usage =
   {|usage:
-  come_db create DB TABLE BOOK KEY[,KEY...] append|rewrite
+  come_db create DB TABLE BOOK KEY[,KEY...] append|rewrite [WORKFLOW COUNT]
   come_db columns DB TABLE
   come_db last-row DB TABLE
   come_db row-at DB TABLE LINE
@@ -29,8 +29,17 @@ let ok = function Ok v -> v | Error e -> fail e
 
 let () =
   match List.tl (Array.to_list Sys.argv) with
-  | [ "create"; db; table; book; key; m ] ->
-      ok (Book_db.create ~db ~table ~book ~key:(keys key) ~mode:(mode m));
+  | "create" :: db :: table :: book :: key :: m :: provenance ->
+      let provenance =
+        match provenance with
+        | [] -> None
+        | [ workflow; count ] -> (
+            match int_of_string_opt count with
+            | Some count -> Some (workflow, count)
+            | None -> fail ("COUNT must be a number, not " ^ count))
+        | _ -> fail usage
+      in
+      ok (Book_db.create ?provenance ~db ~table ~book ~key:(keys key) ~mode:(mode m) ());
       print (`Assoc [ ("table", `String table); ("view", `String (Book_db.latest_view table)) ])
   | [ "columns"; db; table ] ->
       print (`List (List.map (fun c -> `String c) (ok (Book_db.columns ~db ~table))))

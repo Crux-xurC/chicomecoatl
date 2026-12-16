@@ -4,11 +4,12 @@ defmodule Chicomecoatl.CLI do
 
       come leveling --book <book.jsonl> [--crevice <crevice.jsonl>] [--ecdysis <ecdysis.jsonl>] --out <field dir>
       come seeding --manuscript <manuscript.jsonl> [--derivative <lowered.jsonl>] [--lowered <lowered field dir>] [--lowered-manuscript <manuscript.jsonl>] [--max-layer source|llvm_ir] --out <field dir>
+      come leveling|seeding --create ... / --put ...   (one operation a call: Chicomecoatl.TableOps)
   """
 
-  alias Chicomecoatl.{Leveling, Seeding}
+  alias Chicomecoatl.{Leveling, Seeding, TableOps}
 
-  @usage "usage: come leveling --book <book.jsonl> [--crevice <crevice.jsonl>] [--ecdysis <ecdysis.jsonl>] --out <field dir>\n       come seeding --manuscript <manuscript.jsonl> [--derivative <lowered.jsonl>] [--lowered <lowered field dir>] [--lowered-manuscript <manuscript.jsonl>] [--max-layer source|llvm_ir] --out <field dir>"
+  @usage "usage: come leveling --book <book.jsonl> [--crevice <crevice.jsonl>] [--ecdysis <ecdysis.jsonl>] --out <field dir>\n       come seeding --manuscript <manuscript.jsonl> [--derivative <lowered.jsonl>] [--lowered <lowered field dir>] [--lowered-manuscript <manuscript.jsonl>] [--max-layer source|llvm_ir] --out <field dir>\n       come leveling|seeding --create --db <db> --table <table> --file <jsonl> --key <col[,col]> --mode append|rewrite [--from <tool> --count <n>]\n       come leveling|seeding --put --db <db> --table <table> --key <col[,col]> --column <column> --values <jsonl> [--new <SQL type>]"
 
   def main(argv) do
     case run(argv) do
@@ -22,7 +23,18 @@ defmodule Chicomecoatl.CLI do
   end
 
   @doc false
-  def run(["leveling" | rest]) do
+  # With an operation (--create, --put) the stage runs that one table
+  # operation; without one it does what it did before.
+  def run([stage | rest]) when stage in ["leveling", "seeding"] do
+    case TableOps.operations(rest) do
+      [] -> run_stage(stage, rest)
+      _ -> TableOps.run(stage, rest)
+    end
+  end
+
+  def run(_), do: {:error, @usage}
+
+  defp run_stage("leveling", rest) do
     case OptionParser.parse(rest, strict: [book: :string, crevice: :string, ecdysis: :string, out: :string]) do
       {opts, [], []} ->
         with {:ok, book} <- fetch(opts, :book, "leveling"), {:ok, out} <- fetch(opts, :out, "leveling") do
@@ -37,7 +49,7 @@ defmodule Chicomecoatl.CLI do
     end
   end
 
-  def run(["seeding" | rest]) do
+  defp run_stage("seeding", rest) do
     case OptionParser.parse(rest, strict: [manuscript: :string, derivative: :string, lowered: :string, lowered_manuscript: :string, max_layer: :string, out: :string]) do
       {opts, [], []} ->
         with {:ok, ms} <- fetch(opts, :manuscript, "seeding"), {:ok, out} <- fetch(opts, :out, "seeding") do
@@ -54,7 +66,6 @@ defmodule Chicomecoatl.CLI do
     end
   end
 
-  def run(_), do: {:error, @usage}
 
   defp fetch(opts, key, stage) do
     case Keyword.fetch(opts, key) do

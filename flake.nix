@@ -50,6 +50,9 @@
           export ELIXIR_ERL_OPTIONS="+fnu"
           # `come` is an escript built at the repository's root (mix escript.build)
           export PATH="$PWD:$PATH"
+          # come's table operations (--create, --put) call come_db, built by
+          # dune in ocaml/ (dune build); COME_DB overrides
+          export PATH="$PWD/ocaml/_build/default/bin:$PATH"
           echo "Chicomecoatl dev shell" >&2
         '';
       };
