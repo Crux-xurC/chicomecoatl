@@ -158,4 +158,40 @@ let () =
    | Ok () -> fail "a repeated key in a rewritten file was accepted"
    | Error _ -> ());
   unwrap (Book_db.create ~db ~table:"twice" ~book:tombstones ~key:["id"] ~mode:Book_db.Append);
-  check (Book_db.latest_view "twice" = "__latest__twice") "the view's name"
+  check (Book_db.latest_view "twice" = "__latest__twice") "the view's name";
+  (* row_at and last_provenance_line: a row's number is its line in the file
+     (blank lines counted); the last line is a tombstone that carries the
+     provenance fields too, so only the view tells progress *)
+  write tombstones
+    ("{\"id\":\"p\",\"v\":1,\"workflow\":\"stub crevice\",\"count\":1}\n\n"
+     ^ "{\"id\":\"q\",\"v\":1,\"workflow\":\"stub crevice\",\"count\":1}\n"
+     ^ "{\"id\":\"r\",\"v\":1}\n"
+     ^ "{\"id\":\"q\",\"deleted\":true,\"workflow\":\"stub crevice\",\"count\":2}\n");
+  unwrap (Book_db.create ~db ~table:"progress" ~book:tombstones ~key:["id"] ~mode:Book_db.Append);
+  (match unwrap (Book_db.last_row ~db ~table:"progress") with
+   | Some row -> check (List.assoc_opt "deleted" row = Some (`Bool true)) "last_row: the tombstone, as before"
+   | None -> fail "last_row: missing");
+  check (unwrap (Book_db.last_provenance_line ~db ~table:"progress") = Some 1)
+    "last_provenance_line: p's line (q deleted, r without provenance)";
+  (match unwrap (Book_db.row_at ~db ~table:"progress" ~line:3) with
+   | Some row -> check (List.assoc "id" row = `String "q" && List.assoc "count" row = `Int 1) "row_at: line 3 after a blank line"
+   | None -> fail "row_at: line 3 missing");
+  check (unwrap (Book_db.row_at ~db ~table:"progress" ~line:2) = None) "row_at: a blank line has no row";
+  check (unwrap (Book_db.row_at ~db ~table:"progress" ~line:99) = None) "row_at: past the end";
+  (* rowids are line numbers, so the report's line and row_at agree *)
+  write values "{\"id\":\"p\",\"value\":1}\n";
+  unwrap (Book_db.add_column ~db ~table:"progress" ~name:"seen" ~sql_type:"INTEGER");
+  ignore (unwrap (Book_db.put ~db ~table:"progress" ~key:["id"] ~column:"seen" ~values));
+  (match unwrap (Book_db.row_at ~db ~table:"progress" ~line:1) with
+   | Some row -> check (List.assoc "seen" row = `Int 1) "row_at: with the added column"
+   | None -> fail "row_at: line 1 missing");
+  (* no provenance columns: an error, not None; columns but no row: None *)
+  (match Book_db.last_provenance_line ~db ~table:"marks" with
+   | Ok _ -> fail "last_provenance_line on a table without workflow"
+   | Error message -> check (message = "no column workflow in the table marks") ("no provenance: " ^ message));
+  write tombstones "{\"id\":\"p\",\"workflow\":null,\"count\":null}\n";
+  unwrap (Book_db.create ~db ~table:"unrecorded" ~book:tombstones ~key:["id"] ~mode:Book_db.Append);
+  check (unwrap (Book_db.last_provenance_line ~db ~table:"unrecorded") = None) "last_provenance_line: none set";
+  (match Book_db.last_provenance_line ~db ~table:"nothing" with
+   | Ok _ -> fail "last_provenance_line on a missing table"
+   | Error _ -> ())

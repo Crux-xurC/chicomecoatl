@@ -14,7 +14,8 @@ type mode = Append | Rewrite
 (** The name of [table]'s view of its current rows: for [Append] the last
     line of each key, and in either mode no line marked [deleted: true]
     (xipe_totec's tombstone).  Its columns are ["__rowid"] (the table's
-    rowid) and the table's own, added ones included.  For joins in SQL. *)
+    rowid: the line's number in the file) and the table's own, added ones
+    included.  For joins in SQL. *)
 val latest_view : string -> string
 
 (** [create ~db ~table ~book ~key ~mode] creates [table] and copies every
@@ -76,5 +77,20 @@ val columns : db:string -> table:string -> (string list, error) result
     then every column [add_column] added, in schema order ([`Null] where no
     value was put).  An added column comes back as SQLite holds it: a number,
     a string or null (a JSON object or list that was put comes back as a
-    string).  [None] for an empty table. *)
+    string).  [None] for an empty table.  The line a tombstone too, when it
+    was the last: for the last line that tells progress, see
+    [last_provenance_line]. *)
 val last_row : db:string -> table:string -> (row option, error) result
+
+(** [row_at ~db ~table ~line] returns the row read from line [line] of the
+    file (counted from 1, blank lines counted: a row's rowid is its line
+    number), in the same shape as [last_row], whether or not it is a current
+    row.  [None] when no row came from that line. *)
+val row_at : db:string -> table:string -> line:int -> (row option, error) result
+
+(** [last_provenance_line ~db ~table] returns the line number of the last
+    current row (in [latest_view table]: no older line of a key, no deleted
+    line) whose provenance fields [workflow] and [count] are both set, for
+    [row_at].  An error when the table lacks either column; [None] when no
+    current row has both. *)
+val last_provenance_line : db:string -> table:string -> (int option, error) result

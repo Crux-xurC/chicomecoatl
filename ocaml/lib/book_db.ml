@@ -241,17 +241,20 @@ let key_to_string = function
   | `Bool false -> Some "0"
   | `Null | `Assoc _ | `List _ -> None
 
-(* One INSERT a Book line: its JSON as read, and each field in its column. *)
-let insert_line (module Db : Caqti_blocking.CONNECTION) ~table fields =
+(* One INSERT a Book line: its JSON as read, and each field in its column.
+   Its rowid is its line number in the file (blank lines counted), so a row
+   is found again by the same number [put] reports and an editor shows. *)
+let insert_line (module Db : Caqti_blocking.CONNECTION) ~table ~line fields =
   let names = raw_json_column :: List.map fst fields in
   let sql =
-    "INSERT INTO " ^ quote_identifier table ^ " ("
+    "INSERT INTO " ^ quote_identifier table ^ " (rowid, "
     ^ String.concat ", " (List.map quote_identifier names)
-    ^ ") VALUES (" ^ placeholders (List.length names) ^ ")"
+    ^ ") VALUES (" ^ placeholders (1 + List.length names) ^ ")"
   in
   let params =
     all_bound
-      (bound_string (Yojson.Safe.to_string (`Assoc fields))
+      (Bound (Caqti_type.int, line)
+       :: bound_string (Yojson.Safe.to_string (`Assoc fields))
        :: List.map (fun (_, value) -> bound_of_json value) fields)
   in
   exec_bound (module Db : Caqti_blocking.CONNECTION) sql params
@@ -367,8 +370,8 @@ let create ~db ~table ~book ~key ~mode =
               in
               let rec insert = function
                 | [] -> Ok ()
-                | (_, fields) :: rest ->
-                    let* () = insert_line (module Db : Caqti_blocking.CONNECTION) ~table fields in
+                | (line, fields) :: rest ->
+                    let* () = insert_line (module Db : Caqti_blocking.CONNECTION) ~table ~line fields in
                     insert rest
               in
               insert rows))
@@ -492,11 +495,12 @@ let columns ~db ~table =
        | Ok [] -> Error ("no table " ^ table)
        | Ok names -> Ok (List.filter (fun name -> name <> raw_json_column) names))
 
-(* The Book's line as read, then every added column in schema order (null
-   when no value was put).  An added column comes back as SQLite holds it:
-   a number, a string, or null (a JSON object or list that was put is a
-   string). *)
-let last_row ~db ~table =
+(* One row of [table] chosen by [where] (SQL after FROM, with its own
+   parameter): the Book's line as read, then every added column in schema
+   order (null when no value was put).  An added column comes back as SQLite
+   holds it: a number, a string, or null (a JSON object or list that was put
+   is a string). *)
+let select_row ~db ~table ~where (Bound (where_type, where_params)) =
   let added_columns_sql =
     "SELECT name FROM pragma_table_info(?) WHERE name <> ? AND name NOT IN (SELECT name FROM "
     ^ quote_identifier book_columns_table ^ " WHERE table_name = ?) ORDER BY cid"
@@ -522,9 +526,9 @@ let last_row ~db ~table =
             in
             let sql =
               "SELECT " ^ quote_identifier raw_json_column ^ ", " ^ object_sql ^ " FROM "
-              ^ quote_identifier table ^ " ORDER BY rowid DESC LIMIT 1"
+              ^ quote_identifier table ^ " " ^ where
             in
-            match all_bound (List.map bound_string added) with
+            match both (all_bound (List.map bound_string added)) (Bound (where_type, where_params)) with
             | Bound (param_type, params) ->
                 Db.find_opt
                   Caqti_request.Infix.
@@ -539,3 +543,36 @@ let last_row ~db ~table =
           match Yojson.Safe.from_string json, Yojson.Safe.from_string added with
           | `Assoc row, `Assoc added -> Ok (Some (row @ added))
           | _ -> Error "the stored Book line is not a JSON object")
+
+let last_row ~db ~table = select_row ~db ~table ~where:"ORDER BY rowid DESC LIMIT 1" no_parameters
+
+let row_at ~db ~table ~line =
+  select_row ~db ~table ~where:"WHERE rowid = ?" (Bound (Caqti_type.int, line))
+
+let provenance_columns = [ "workflow"; "count" ]
+
+(* Counted in the view, not the table: come adds the provenance fields to
+   every line of a tool's output, a tombstone's too, so the last line with
+   them may be one that deletes.  A table without the columns is an error,
+   not "none": a Book that never got them would otherwise pass silently. *)
+let last_provenance_line ~db ~table =
+  match check_table table with
+  | exception Invalid_argument message -> Error message
+  | () ->
+      protect (fun () ->
+          with_connection db (fun (module Db : Caqti_blocking.CONNECTION) ->
+              match table_columns (module Db : Caqti_blocking.CONNECTION) ~table with
+              | Error error -> Error error
+              | Ok [] -> invalid_arg ("no table " ^ table)
+              | Ok existing ->
+                  (match List.find_opt (fun name -> not (List.mem name existing)) provenance_columns with
+                   | Some name -> invalid_arg ("no column " ^ name ^ " in the table " ^ table)
+                   | None -> ());
+                  let sql =
+                    "SELECT max(\"__rowid\") FROM " ^ quote_identifier (latest_view table) ^ " WHERE "
+                    ^ String.concat " AND "
+                        (List.map (fun name -> quote_identifier name ^ " IS NOT NULL") provenance_columns)
+                  in
+                  Db.find
+                    Caqti_request.Infix.((Caqti_type.unit ->! Caqti_type.(option int)) ~oneshot:true sql)
+                    ()))

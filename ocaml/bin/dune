@@ -1,0 +1,3 @@
+(executable
+ (name come_db)
+ (libraries book_db yojson))
