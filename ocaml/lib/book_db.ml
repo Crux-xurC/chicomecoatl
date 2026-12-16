@@ -10,6 +10,19 @@ let raw_json_column = "__book_json"
    of the old record), and [last_row] gives them beside the Book's line. *)
 let book_columns_table = "__book_columns"
 
+(* What each table was declared as at [create]: its key (a JSON list of
+   column names) and whether its file is appended to or rewritten. *)
+let book_tables_table = "__book_tables"
+
+type mode = Append | Rewrite
+
+let mode_name = function Append -> "append" | Rewrite -> "rewrite"
+
+(* The view of a table's current rows: for an appended file the last line of
+   each key, and in either mode no line marked [deleted: true] (xipe_totec's
+   tombstone, which takes its id out of the Book).  [put] matches against it. *)
+let latest_view table = "__latest__" ^ table
+
 (* A table is named by the caller: one database holds the outputs of several
    tools (each a Book-shaped JSONL file), joined by SQL.  Names starting with "__" are this
    module's own; "sqlite_" ones are SQLite's. *)
@@ -266,31 +279,99 @@ let record_book_columns (module Db : Caqti_blocking.CONNECTION) ~table names =
       in
       loop names
 
-let create ~db ~table ~book =
+let check_key key =
+  if key = [] then invalid_arg "the key must name at least one column";
+  List.iter ensure_user_column key;
+  List.iteri
+    (fun i name ->
+      if List.mem name (List.filteri (fun j _ -> j < i) key) then
+        invalid_arg ("the key names " ^ name ^ " twice"))
+    key
+
+(* The key's values of one line, as strings; a missing or non-scalar one is
+   an error naming the line. *)
+let key_values_of ~line key fields =
+  List.map
+    (fun name ->
+      match List.assoc_opt name fields with
+      | None | Some `Null -> invalid_arg (Printf.sprintf "JSONL line %d: missing key column %s" line name)
+      | Some value ->
+          (match key_to_string value with
+           | Some value -> value
+           | None ->
+               invalid_arg (Printf.sprintf "JSONL line %d: the key column %s must be a scalar" line name)))
+    key
+
+let create_view_sql ~table ~key ~mode ~has_deleted =
+  let latest =
+    match mode with
+    | Rewrite -> []
+    | Append ->
+        [ "rowid IN (SELECT max(rowid) FROM " ^ quote_identifier table ^ " GROUP BY "
+          ^ String.concat ", " (List.map quote_identifier key) ^ ")" ]
+  in
+  let live = if has_deleted then [ "coalesce(" ^ quote_identifier "deleted" ^ ", 0) <> 1" ] else [] in
+  let where = match latest @ live with [] -> "" | conditions -> " WHERE " ^ String.concat " AND " conditions in
+  "CREATE VIEW " ^ quote_identifier (latest_view table) ^ " AS SELECT rowid AS \"__rowid\", * FROM "
+  ^ quote_identifier table ^ where
+
+let record_table (module Db : Caqti_blocking.CONNECTION) ~table ~key ~mode =
+  match
+    exec_sql (module Db : Caqti_blocking.CONNECTION)
+      ("CREATE TABLE IF NOT EXISTS " ^ quote_identifier book_tables_table
+       ^ " (table_name TEXT PRIMARY KEY NOT NULL, key TEXT NOT NULL, mode TEXT NOT NULL)")
+  with
+  | Error error -> Error error
+  | Ok () ->
+      exec_bound (module Db : Caqti_blocking.CONNECTION)
+        ("INSERT INTO " ^ quote_identifier book_tables_table ^ " (table_name, key, mode) VALUES (?, ?, ?)")
+        (all_bound
+           [ bound_string table;
+             bound_string (Yojson.Safe.to_string (`List (List.map (fun name -> `String name) key)));
+             bound_string (mode_name mode) ])
+
+let create ~db ~table ~book ~key ~mode =
   match read_jsonl book with
   | Error error -> Error error
   | Ok rows ->
       protect (fun () ->
           check_table table;
+          check_key key;
           let rows = List.map (fun (line, fields) -> line, deduplicate_fields fields) rows in
           let names = field_names rows in
           List.iter ensure_user_column names;
+          (* every line has the key; a rewritten file has each key once *)
+          let seen = Hashtbl.create 64 in
+          List.iter
+            (fun (line, fields) ->
+              let values = key_values_of ~line key fields in
+              if mode = Rewrite then begin
+                (match Hashtbl.find_opt seen values with
+                 | Some first ->
+                     invalid_arg
+                       (Printf.sprintf "JSONL line %d: the key (%s) is on line %d too, in a rewritten file" line
+                          (String.concat ", " values) first)
+                 | None -> ());
+                Hashtbl.replace seen values line
+              end)
+            rows;
           let affinities = inferred_affinities rows names in
           with_transaction db (fun (module Db : Caqti_blocking.CONNECTION) ->
-              match exec_sql (module Db : Caqti_blocking.CONNECTION) (create_table_sql table affinities) with
-              | Error error -> Error error
-              | Ok () ->
-                  (match record_book_columns (module Db : Caqti_blocking.CONNECTION) ~table names with
-                   | Error error -> Error error
-                   | Ok () ->
-                       let rec insert = function
-                         | [] -> Ok ()
-                         | (_, fields) :: rest ->
-                             (match insert_line (module Db : Caqti_blocking.CONNECTION) ~table fields with
-                              | Error error -> Error error
-                              | Ok () -> insert rest)
-                       in
-                       insert rows)))
+              let ( let* ) = Result.bind in
+              let* () = exec_sql (module Db : Caqti_blocking.CONNECTION) (create_table_sql table affinities) in
+              let* () = record_book_columns (module Db : Caqti_blocking.CONNECTION) ~table names in
+              let* () = record_table (module Db : Caqti_blocking.CONNECTION) ~table ~key ~mode in
+              let* () =
+                exec_sql (module Db : Caqti_blocking.CONNECTION)
+                  (create_view_sql ~table ~key ~mode ~has_deleted:(List.mem "deleted" names))
+              in
+              let rec insert = function
+                | [] -> Ok ()
+                | (_, fields) :: rest ->
+                    let* () = insert_line (module Db : Caqti_blocking.CONNECTION) ~table fields in
+                    insert rest
+              in
+              insert rows))
 
 let valid_sql_type sql_type =
   match String.uppercase_ascii (String.trim sql_type) with
@@ -326,24 +407,23 @@ let book_column_names (module Db : Caqti_blocking.CONNECTION) ~table =
          ("SELECT name FROM " ^ quote_identifier book_columns_table ^ " WHERE table_name = ?"))
     table
 
-(* Returns how many Book rows the update changed.  [key] is the key's
-   columns, [key_values] their values in the same order. *)
+let table_columns (module Db : Caqti_blocking.CONNECTION) ~table =
+  Db.collect_list
+    Caqti_request.Infix.((Caqti_type.string ->* Caqti_type.string) "SELECT name FROM pragma_table_info(?)")
+    table
+
+(* Returns how many rows the update changed: only the table's current rows
+   (its view) are matched.  [key] is the key's columns, [key_values] their
+   values in the same order. *)
 let update_value (module Db : Caqti_blocking.CONNECTION) ~table ~key ~column value key_values =
   let sql =
-    "UPDATE " ^ quote_identifier table ^ " SET " ^ quote_identifier column ^ " = ? WHERE "
+    "UPDATE " ^ quote_identifier table ^ " SET " ^ quote_identifier column
+    ^ " = ? WHERE rowid IN (SELECT \"__rowid\" FROM " ^ quote_identifier (latest_view table) ^ " WHERE "
     ^ String.concat " AND " (List.map (fun name -> quote_identifier name ^ " = ?") key)
+    ^ ")"
   in
   exec_bound_counted (module Db : Caqti_blocking.CONNECTION) sql
     (all_bound (bound_of_json value :: List.map bound_string key_values))
-
-let check_key key =
-  if key = [] then invalid_arg "the key must name at least one column";
-  List.iter ensure_user_column key;
-  List.iteri
-    (fun i name ->
-      if List.mem name (List.filteri (fun j _ -> j < i) key) then
-        invalid_arg ("the key names " ^ name ^ " twice"))
-    key
 
 let put ~db ~table ~key ~column ~values =
   match read_jsonl values with
@@ -355,6 +435,15 @@ let put ~db ~table ~key ~column ~values =
           ensure_user_column column;
           if List.mem column key then invalid_arg (column ^ " is both the key and the column put");
           with_transaction db (fun (module Db : Caqti_blocking.CONNECTION) ->
+              match table_columns (module Db : Caqti_blocking.CONNECTION) ~table with
+              | Error error -> Error error
+              | Ok [] -> invalid_arg ("no table " ^ table)
+              | Ok existing ->
+              (* SQLite reads a double-quoted name that is no column as a
+                 string, so a missing key column would match nothing, silently *)
+              (match List.find_opt (fun name -> not (List.mem name existing)) (column :: key) with
+               | Some name -> invalid_arg ("no column " ^ name ^ " in the table " ^ table)
+               | None -> ());
               match book_column_names (module Db : Caqti_blocking.CONNECTION) ~table with
               | Error error -> Error error
               | Ok book_columns ->
@@ -366,20 +455,7 @@ let put ~db ~table ~key ~column ~values =
                 | [] ->
                     Ok { report with unmatched = List.rev report.unmatched }
                 | (line, fields) :: rest ->
-                    let key_values =
-                      List.map
-                        (fun name ->
-                          match List.assoc_opt name fields with
-                          | None ->
-                              invalid_arg (Printf.sprintf "JSONL line %d: missing key column %s" line name)
-                          | Some value ->
-                              (match key_to_string value with
-                               | Some value -> value
-                               | None ->
-                                   invalid_arg
-                                     (Printf.sprintf "JSONL line %d: the key column %s must be a scalar" line name)))
-                        key
-                    in
+                    let key_values = key_values_of ~line key fields in
                     let value =
                       match value_for_column column fields with
                       | Some value -> value

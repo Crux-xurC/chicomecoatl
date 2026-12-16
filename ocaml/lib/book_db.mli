@@ -1,18 +1,34 @@
 (** A small synchronous SQLite store for Book-shaped JSONL files (one JSON
     object a line, a key of one or more fields): one database holds several
-    tables, one a tool's output, named by the caller.  Table names starting with "__" (this module's own) or
-    "sqlite_" are refused. *)
+    tables, one a tool's output, named by the caller.  Table names starting
+    with "__" (this module's own) or "sqlite_" are refused. *)
 
 type error = string
 
 type row = (string * Yojson.Safe.t) list
 
-(** [create ~db ~table ~book] creates [table] and copies every JSON object
-    from [book] into it, each field in its column and the line as read in
-    [__book_json].  The names of these columns (the Book's own) are kept in
-    the table [__book_columns] with the table's name.  Existing tables are not replaced.  Values are
-    bound as parameters, never written into the SQL text. *)
-val create : db:string -> table:string -> book:string -> (unit, error) result
+(** How a tool writes its file: appended to (as xipe_totec's Book: the last
+    line of a key is its value) or rewritten whole (as seeding's table). *)
+type mode = Append | Rewrite
+
+(** The name of [table]'s view of its current rows: for [Append] the last
+    line of each key, and in either mode no line marked [deleted: true]
+    (xipe_totec's tombstone).  Its columns are ["__rowid"] (the table's
+    rowid) and the table's own, added ones included.  For joins in SQL. *)
+val latest_view : string -> string
+
+(** [create ~db ~table ~book ~key ~mode] creates [table] and copies every
+    JSON object from [book] into it, each field in its column and the line as
+    read in [__book_json].  [key] names the key's columns (one or more) and
+    [mode] how the file is written; both are recorded (table
+    [__book_tables]), and the view [latest_view table] is made.  Every line
+    must have the key (scalars); in a [Rewrite] file each key once.  The
+    names of the columns made from the Book (its own) are kept in the table
+    [__book_columns] with the table's name.  Existing tables are not
+    replaced.  Values are bound as parameters, never written into the SQL
+    text. *)
+val create :
+  db:string -> table:string -> book:string -> key:string list -> mode:mode -> (unit, error) result
 
 (** [add_column ~db ~table ~name ~sql_type] adds one column to [table].
     [sql_type] is a SQLite type name such as ["TEXT"] or ["INTEGER"].
@@ -20,12 +36,13 @@ val create : db:string -> table:string -> book:string -> (unit, error) result
     duplicate column as an error. *)
 val add_column : db:string -> table:string -> name:string -> sql_type:string -> (unit, error) result
 
-(** What [put] did.  [updated_rows] counts Book rows changed (a key appears on
-    as many rows as the Book has lines for it); [matched] counts JSONL lines
+(** What [put] did.  [updated_rows] counts rows changed (only current rows:
+    one a key when [put]'s key is the table's own); [matched] counts JSONL lines
     whose key was found; [unmatched] lists, in file order, the JSONL line
     number and the key's values (in the order of [key]) of every line whose
-    key matched no Book row.  An
-    unmatched key is not an error: the caller decides what it means. *)
+    key matched no current row (an older line of a key, a deleted id or no
+    line at all).  An unmatched key is not an error: the caller decides what
+    it means. *)
 type put_report = {
   updated_rows : int;
   matched : int;
@@ -36,9 +53,10 @@ type put_report = {
     names the key's columns: one, or several that together are the key (as
     crevice's [source] and [name]).  Each object must have every column of
     [key] (scalars) and either [column] or ["value"].  A row matches when all
-    the key's columns are equal.  Matching
-    Book rows receive the value in [column].  All rows with the same key are
-    updated, which preserves the append-only Book representation.  [column]
+    the key's columns are equal, among the table's current rows (its view:
+    not an older line of the key, not a deleted id).  [column] and every
+    column of [key] must be in the table (an error otherwise).  Matching
+    rows receive the value in [column]; older lines of a key keep theirs.  [column]
     must be one [add_column] added: a column of the Book's own is refused
     (the Book's fields are never written over).  Values and keys are bound as
     parameters. *)

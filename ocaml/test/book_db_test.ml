@@ -25,14 +25,14 @@ let () =
   write book
     "{\"id\":\"a\",\"round\":1}\n{\"id\":\"b\",\"round\":2,\"note\":\"it's; DROP TABLE book; --\",\"args\":[1,{\"k\":true}],\"ok\":false,\"x\":1.5,\"gone\":null}\n{\"id\":\"a\",\"round\":3}\n";
   write values "{\"id\":\"a\",\"value\":\"done\"}\n{\"id\":\"zz\",\"value\":\"lost\"}\n{\"id\":\"b\",\"value\":\"half\"}\n";
-  unwrap (Book_db.create ~db ~table:"book" ~book);
+  unwrap (Book_db.create ~db ~table:"book" ~book ~key:["id"] ~mode:Book_db.Append);
   check
     (unwrap (Book_db.columns ~db ~table:"book") = ["id"; "round"; "note"; "args"; "ok"; "x"; "gone"])
     "initial columns";
   unwrap (Book_db.add_column ~db ~table:"book" ~name:"status" ~sql_type:"TEXT");
-  (* put: "a" is on two Book lines, "zz" on none *)
+  (* put: "a" is on two Book lines (only the last is current), "zz" on none *)
   let report = unwrap (Book_db.put ~db ~table:"book" ~key:["id"] ~column:"status" ~values) in
-  check (report.Book_db.updated_rows = 3) "put: rows updated";
+  check (report.Book_db.updated_rows = 2) "put: only current rows updated";
   check (report.Book_db.matched = 2) "put: lines matched";
   check (report.Book_db.unmatched = [ (2, ["zz"]) ]) "put: unmatched line and key";
   (match unwrap (Book_db.last_row ~db ~table:"book") with
@@ -54,7 +54,7 @@ let () =
   write values
     "{\"id\":\"b\",\"value\":7}\n{\"id\":\"a\",\"value\":null}\n";
   let report = unwrap (Book_db.put ~db ~table:"book" ~key:["id"] ~column:"count" ~values) in
-  check (report.Book_db.updated_rows = 3 && report.Book_db.unmatched = []) "put: an int and a null";
+  check (report.Book_db.updated_rows = 2 && report.Book_db.unmatched = []) "put: an int and a null";
   (match unwrap (Book_db.last_row ~db ~table:"book") with
    | Some row -> check (List.assoc_opt "count" row = Some `Null) "last row: the null put"
    | None -> fail "last row is missing");
@@ -85,7 +85,7 @@ let () =
   let truncated = Filename.concat directory "a " in
   remove odd_db;
   remove truncated;
-  unwrap (Book_db.create ~db:odd_db ~table:"book" ~book);
+  unwrap (Book_db.create ~db:odd_db ~table:"book" ~book ~key:["id"] ~mode:Book_db.Append);
   check (Sys.file_exists odd_db) "a database at a path with '#' is where it was asked";
   check (not (Sys.file_exists truncated)) "nothing written at the path cut at '#'";
   check (unwrap (Book_db.columns ~db:odd_db ~table:"book") = ["id"; "round"; "note"; "args"; "ok"; "x"; "gone"]) "columns read back from the odd path";
@@ -94,7 +94,7 @@ let () =
   let functions = Filename.concat directory "functions.jsonl" in
   write functions
     "{\"source\":\"a.ml\",\"name\":\"f\",\"line\":1}\n{\"source\":\"b.ml\",\"name\":\"f\",\"line\":9}\n{\"source\":\"a.ml\",\"name\":\"g\",\"line\":5}\n";
-  unwrap (Book_db.create ~db ~table:"crevice" ~book:functions);
+  unwrap (Book_db.create ~db ~table:"crevice" ~book:functions ~key:["source"; "name"] ~mode:Book_db.Rewrite);
   check (unwrap (Book_db.columns ~db ~table:"crevice") = ["source"; "name"; "line"]) "second table: columns";
   check
     (List.mem "status" (unwrap (Book_db.columns ~db ~table:"book")))
@@ -117,10 +117,10 @@ let () =
    | Ok _ -> fail "put wrote over the second table's Book column"
    | Error _ -> ());
   (* names refused *)
-  (match Book_db.create ~db ~table:"__book_columns" ~book:functions with
+  (match Book_db.create ~db ~table:"__book_columns" ~book:functions ~key:["name"] ~mode:Book_db.Rewrite with
    | Ok () -> fail "a reserved table name was accepted"
    | Error _ -> ());
-  (match Book_db.create ~db ~table:"crevice" ~book:functions with
+  (match Book_db.create ~db ~table:"crevice" ~book:functions ~key:["source"; "name"] ~mode:Book_db.Rewrite with
    | Ok () -> fail "an existing table was replaced"
    | Error _ -> ());
   (match Book_db.put ~db ~table:"crevice" ~key:[] ~column:"end_line" ~values with
@@ -128,4 +128,34 @@ let () =
    | Error _ -> ());
   (match Book_db.columns ~db ~table:"nothing" with
    | Ok _ -> fail "columns of a missing table"
-   | Error _ -> ())
+   | Error _ -> ());
+  (* a key column the table does not have is an error, not "nothing matched"
+     (SQLite would read the quoted name as a string) *)
+  write values "{\"source\":\"lib/calc.ml\",\"name\":\"f\",\"value\":1}\n";
+  (match Book_db.put ~db ~table:"book" ~key:["source"; "name"] ~column:"status" ~values with
+   | Ok _ -> fail "a missing key column matched nothing, silently"
+   | Error message -> check (message = "no column source in the table book") ("missing key column: " ^ message));
+  (match Book_db.put ~db ~table:"book" ~key:["id"] ~column:"nosuch" ~values with
+   | Ok _ -> fail "a missing column put was accepted"
+   | Error _ -> ());
+  (* a deleted id (xipe_totec's tombstone) and an older line are not current *)
+  let tombstones = Filename.concat directory "tombstones.jsonl" in
+  write tombstones
+    "{\"id\":\"p\",\"v\":1}\n{\"id\":\"q\",\"v\":1}\n{\"id\":\"p\",\"v\":2}\n{\"id\":\"q\",\"deleted\":true}\n";
+  unwrap (Book_db.create ~db ~table:"marks" ~book:tombstones ~key:["id"] ~mode:Book_db.Append);
+  unwrap (Book_db.add_column ~db ~table:"marks" ~name:"seen" ~sql_type:"INTEGER");
+  write values "{\"id\":\"p\",\"value\":1}\n{\"id\":\"q\",\"value\":1}\n";
+  let report = unwrap (Book_db.put ~db ~table:"marks" ~key:["id"] ~column:"seen" ~values) in
+  check (report.Book_db.updated_rows = 1) "tombstone: only p's last line updated";
+  check (report.Book_db.unmatched = [ (2, ["q"]) ]) "tombstone: the deleted id is unmatched";
+  (* the key on every line; once each in a rewritten file *)
+  write tombstones "{\"id\":\"p\"}\n{\"v\":1}\n";
+  (match Book_db.create ~db ~table:"nokey" ~book:tombstones ~key:["id"] ~mode:Book_db.Append with
+   | Ok () -> fail "a line without the key was accepted"
+   | Error message -> check (message = "JSONL line 2: missing key column id") ("line without key: " ^ message));
+  write tombstones "{\"id\":\"p\"}\n{\"id\":\"p\"}\n";
+  (match Book_db.create ~db ~table:"twice" ~book:tombstones ~key:["id"] ~mode:Book_db.Rewrite with
+   | Ok () -> fail "a repeated key in a rewritten file was accepted"
+   | Error _ -> ());
+  unwrap (Book_db.create ~db ~table:"twice" ~book:tombstones ~key:["id"] ~mode:Book_db.Append);
+  check (Book_db.latest_view "twice" = "__latest__twice") "the view's name"
