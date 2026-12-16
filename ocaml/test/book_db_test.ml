@@ -1,0 +1,131 @@
+let fail message = failwith message
+
+let check condition message = if not condition then fail message
+
+let unwrap = function
+  | Ok value -> value
+  | Error message -> fail message
+
+let write path contents =
+  let output = open_out path in
+  Fun.protect (fun () -> output_string output contents) ~finally:(fun () -> close_out output)
+
+let mkdir directory =
+  try Unix.mkdir directory 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+
+let remove path = try Sys.remove path with Sys_error _ -> ()
+
+let () =
+  let directory = Filename.concat (Filename.get_temp_dir_name ()) "chicomecoatl-book-db-test" in
+  mkdir directory;
+  let book = Filename.concat directory "book.jsonl" in
+  let values = Filename.concat directory "values.jsonl" in
+  let db = Filename.concat directory "book.sqlite3" in
+  remove db;
+  write book
+    "{\"id\":\"a\",\"round\":1}\n{\"id\":\"b\",\"round\":2,\"note\":\"it's; DROP TABLE book; --\",\"args\":[1,{\"k\":true}],\"ok\":false,\"x\":1.5,\"gone\":null}\n{\"id\":\"a\",\"round\":3}\n";
+  write values "{\"id\":\"a\",\"value\":\"done\"}\n{\"id\":\"zz\",\"value\":\"lost\"}\n{\"id\":\"b\",\"value\":\"half\"}\n";
+  unwrap (Book_db.create ~db ~table:"book" ~book);
+  check
+    (unwrap (Book_db.columns ~db ~table:"book") = ["id"; "round"; "note"; "args"; "ok"; "x"; "gone"])
+    "initial columns";
+  unwrap (Book_db.add_column ~db ~table:"book" ~name:"status" ~sql_type:"TEXT");
+  (* put: "a" is on two Book lines, "zz" on none *)
+  let report = unwrap (Book_db.put ~db ~table:"book" ~key:["id"] ~column:"status" ~values) in
+  check (report.Book_db.updated_rows = 3) "put: rows updated";
+  check (report.Book_db.matched = 2) "put: lines matched";
+  check (report.Book_db.unmatched = [ (2, ["zz"]) ]) "put: unmatched line and key";
+  (match unwrap (Book_db.last_row ~db ~table:"book") with
+   | Some row ->
+       check (List.assoc "id" row = `String "a") "last row id";
+       check (List.assoc "round" row = `Int 3) "last row round";
+       check (List.assoc_opt "status" row = Some (`String "done")) "last row: the added column's value"
+   | None -> fail "last row is missing");
+  (* a column added after the last put is there, null *)
+  unwrap (Book_db.add_column ~db ~table:"book" ~name:"count" ~sql_type:"INTEGER");
+  (match unwrap (Book_db.last_row ~db ~table:"book") with
+   | Some row ->
+       check (List.assoc_opt "count" row = Some `Null) "last row: an added column without a value is null";
+       check
+         (List.map fst row = ["id"; "round"; "status"; "count"])
+         "last row: the Book's fields, then the added columns in order"
+   | None -> fail "last row is missing");
+  (* values of each JSON type are bound as parameters *)
+  write values
+    "{\"id\":\"b\",\"value\":7}\n{\"id\":\"a\",\"value\":null}\n";
+  let report = unwrap (Book_db.put ~db ~table:"book" ~key:["id"] ~column:"count" ~values) in
+  check (report.Book_db.updated_rows = 3 && report.Book_db.unmatched = []) "put: an int and a null";
+  (match unwrap (Book_db.last_row ~db ~table:"book") with
+   | Some row -> check (List.assoc_opt "count" row = Some `Null) "last row: the null put"
+   | None -> fail "last row is missing");
+  (* a key with a quote and SQL in it is matched as a value *)
+  write values "{\"note\":\"it's; DROP TABLE book; --\",\"value\":5}\n";
+  let report = unwrap (Book_db.put ~db ~table:"book" ~key:["note"] ~column:"count" ~values) in
+  check (report.Book_db.matched = 1 && report.Book_db.updated_rows = 1) "put: a key with a quote";
+  (* the Book's own columns are never written over *)
+  write values "{\"id\":\"a\",\"value\":99}\n";
+  (match Book_db.put ~db ~table:"book" ~key:["id"] ~column:"round" ~values with
+   | Ok _ -> fail "put wrote over a Book column"
+   | Error _ -> ());
+  (match unwrap (Book_db.last_row ~db ~table:"book") with
+   | Some row -> check (List.assoc "round" row = `Int 3) "the Book column is unchanged"
+   | None -> fail "last row is missing");
+  (match Book_db.add_column ~db ~table:"book" ~name:"status" ~sql_type:"TEXT" with
+   | Ok () -> fail "duplicate column was accepted"
+   | Error message ->
+       let needle = "duplicate column name" in
+       let n = String.length needle in
+       let rec has i = i + n <= String.length message && (String.sub message i n = needle || has (i + 1)) in
+       check (has 0) ("duplicate column error: " ^ message));
+  (* '#', '?', '%', a blank and non-ASCII letters in the path are part of the
+     file name, not a URI fragment, query or escape *)
+  let odd = Filename.concat directory "a #b?c%41d 日本" in
+  mkdir odd;
+  let odd_db = Filename.concat odd "x#y.sqlite3" in
+  let truncated = Filename.concat directory "a " in
+  remove odd_db;
+  remove truncated;
+  unwrap (Book_db.create ~db:odd_db ~table:"book" ~book);
+  check (Sys.file_exists odd_db) "a database at a path with '#' is where it was asked";
+  check (not (Sys.file_exists truncated)) "nothing written at the path cut at '#'";
+  check (unwrap (Book_db.columns ~db:odd_db ~table:"book") = ["id"; "round"; "note"; "args"; "ok"; "x"; "gone"]) "columns read back from the odd path";
+  (* a second table in the same database, with a key of two columns (as
+     crevice's source and name) *)
+  let functions = Filename.concat directory "functions.jsonl" in
+  write functions
+    "{\"source\":\"a.ml\",\"name\":\"f\",\"line\":1}\n{\"source\":\"b.ml\",\"name\":\"f\",\"line\":9}\n{\"source\":\"a.ml\",\"name\":\"g\",\"line\":5}\n";
+  unwrap (Book_db.create ~db ~table:"crevice" ~book:functions);
+  check (unwrap (Book_db.columns ~db ~table:"crevice") = ["source"; "name"; "line"]) "second table: columns";
+  check
+    (List.mem "status" (unwrap (Book_db.columns ~db ~table:"book")))
+    "the first table keeps its added column";
+  unwrap (Book_db.add_column ~db ~table:"crevice" ~name:"end_line" ~sql_type:"INTEGER");
+  write values
+    "{\"source\":\"b.ml\",\"name\":\"f\",\"value\":12}\n{\"source\":\"c.ml\",\"name\":\"f\",\"value\":3}\n";
+  let report = unwrap (Book_db.put ~db ~table:"crevice" ~key:["source"; "name"] ~column:"end_line" ~values) in
+  check (report.Book_db.updated_rows = 1 && report.Book_db.matched = 1) "composite key: only b.ml's f";
+  check (report.Book_db.unmatched = [ (2, ["c.ml"; "f"]) ]) "composite key: the unmatched pair";
+  (match unwrap (Book_db.last_row ~db ~table:"crevice") with
+   | Some row ->
+       check (List.assoc "name" row = `String "g") "second table: last row";
+       check (List.assoc_opt "end_line" row = Some `Null) "second table: its own added column";
+       check (List.assoc_opt "status" row = None) "second table: not the first table's added column"
+   | None -> fail "second table: last row is missing");
+  (* "line" is crevice's own column; "status" of the book table is not one *)
+  write values "{\"source\":\"a.ml\",\"name\":\"f\",\"value\":2}\n";
+  (match Book_db.put ~db ~table:"crevice" ~key:["source"; "name"] ~column:"line" ~values with
+   | Ok _ -> fail "put wrote over the second table's Book column"
+   | Error _ -> ());
+  (* names refused *)
+  (match Book_db.create ~db ~table:"__book_columns" ~book:functions with
+   | Ok () -> fail "a reserved table name was accepted"
+   | Error _ -> ());
+  (match Book_db.create ~db ~table:"crevice" ~book:functions with
+   | Ok () -> fail "an existing table was replaced"
+   | Error _ -> ());
+  (match Book_db.put ~db ~table:"crevice" ~key:[] ~column:"end_line" ~values with
+   | Ok _ -> fail "an empty key was accepted"
+   | Error _ -> ());
+  (match Book_db.columns ~db ~table:"nothing" with
+   | Ok _ -> fail "columns of a missing table"
+   | Error _ -> ())

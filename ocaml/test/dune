@@ -1,0 +1,3 @@
+(test
+ (name book_db_test)
+ (libraries book_db unix))

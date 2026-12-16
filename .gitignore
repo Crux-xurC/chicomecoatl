@@ -2,3 +2,9 @@
 /come
 /field/
 /tmp/
+# local documents of the redefinition (2026-12-15), never committed
+/再定義.md
+/旧資料のまとめ.md
+/語彙.md
+/回路/
+/ocaml/_build/

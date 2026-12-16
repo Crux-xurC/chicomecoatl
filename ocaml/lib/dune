@@ -1,0 +1,3 @@
+(library
+ (name book_db)
+ (libraries caqti.blocking caqti-driver-sqlite3 yojson))

@@ -32,7 +32,13 @@
           yojson
           bisect_ppx
           ppxlib   # bisect_ppx needs it at build time and does not bring it
+          # the main table (a copy of the Book) and the entrance table in sqlite;
+          # processing is sequential, so caqti.blocking and no lwt
+          caqti
+          caqti-driver-sqlite3
         ]) ++ [
+          # sqlite's own shell, for reading the tables with SQL by hand
+          pkgs.sqlite
           # Lean's toolchain alone (lean, lake; its core library), the version this
           # nixpkgs pins: the mapping table names the Lean it was checked with
           # (record R44). Not elan: it fetches toolchains by itself, outside the pin.
